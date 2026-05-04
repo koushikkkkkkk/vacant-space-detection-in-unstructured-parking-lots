@@ -1,0 +1,14 @@
+{
+  "fps": {
+    "total_frames": 10,
+    "total_time_s": 36.936,
+    "fps_mean": 0.27,
+    "fps_min": 0.18,
+    "fps_max": 0.53,
+    "fps_p5": 0.18,
+    "fps_p95": 0.51,
+    "ms_per_frame": 3693.57,
+    "pack_frames": 1,
+    "cache_frames": 9
+  }
+}

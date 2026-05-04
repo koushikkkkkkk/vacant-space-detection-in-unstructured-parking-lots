@@ -1,0 +1,6 @@
+train: C:\Users\ram\Downloads\pklot_seg_fast\train
+val: C:\Users\ram\Downloads\pklot_seg_fast\valid
+test: C:\Users\ram\Downloads\pklot_seg_fast\test
+
+nc: 2
+names: ['space-empty', 'space-occupied']

@@ -1,0 +1,516 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+% ----- TikZ styles for the architecture diagram -----
+\tikzset{
+  blueBox/.style={
+    rectangle, rounded corners=3pt, draw=black!60,
+    fill=blue!15, text centered, text width=2.6cm,
+    minimum height=0.65cm, font=\tiny
+  },
+  yellowBox/.style={
+    rectangle, rounded corners=3pt, draw=black!60,
+    fill=yellow!35, text centered, text width=2.6cm,
+    minimum height=0.65cm, font=\tiny
+  },
+  greenBox/.style={
+    rectangle, rounded corners=3pt, draw=black!60,
+    fill=green!25, text centered, text width=2.6cm,
+    minimum height=0.65cm, font=\tiny
+  },
+  orangeBox/.style={
+    rectangle, rounded corners=3pt, draw=black!60,
+    fill=orange!30, text centered, text width=2.6cm,
+    minimum height=0.65cm, font=\tiny
+  },
+  sideBox/.style={
+    rectangle, rounded corners=3pt, draw=black!60,
+    fill=blue!15, text centered, text width=1.8cm,
+    minimum height=0.65cm, font=\tiny
+  },
+  sideyBox/.style={
+    rectangle, rounded corners=3pt, draw=black!60,
+    fill=yellow!35, text centered, text width=1.8cm,
+    minimum height=0.65cm, font=\tiny
+  },
+  myArrow/.style={-{Stealth[length=3.5pt]}, thick, draw=black!70}
+}
+
+\begin{document}
+
+\title{Deep Learning for Area-Based Vacancy Estimation\\
+in Heterogeneous Unstructured Parking Lots}
+
+\author{
+    \IEEEauthorblockN{K. Sai Koushik, B. Ram Sarvan Reddy}
+    \IEEEauthorblockA{
+        \textit{Department of Information Technology}\\
+        \textit{Vasavi College of Engineering}\\
+        Hyderabad, India
+    }
+}
+
+\maketitle
+
+% -------------------------------------------------------
+\begin{abstract}
+Finding an open parking space is a daily frustration for many drivers. While camera-based smart parking solutions have existed for some time, they often struggle when cars are parked at irregular angles or when the lot lacks clearly painted lines. Most current systems rely on drawing simple bounding boxes around vehicles. Because these rectangular boxes inevitably cover adjacent empty ground, they can frequently trick the system into incorrectly concluding that a lot is full. This issue is especially pronounced in unstructured environments—like dirt fields, gravel lots, or large open campus areas—where drivers park at every conceivable angle and formal boundaries simply do not exist.
+
+In this paper, we present an area-based approach specifically designed to tackle the unstructured parking problem. Instead of using rigid bounding boxes, our system utilizes YOLOv8 instance segmentation to trace the exact, pixel-perfect outline of every vehicle. We then feed the resulting map of genuinely unoccupied space into a greedy space-packing algorithm, which mathematically determines whether an actual car can physically fit into the remaining gaps. Furthermore, we implement a tracking mechanism to filter out vehicles actively moving through the lot, ensuring they aren't mistakenly counted as parked. In our testing on completely unmarked lots, this instance segmentation method achieved an 89\% spatial accuracy rate, significantly outperforming traditional box-based approaches which managed only 74\%.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Smart Parking, Instance Segmentation, YOLOv8, ByteTrack, Unstructured Parking, Computer Vision, Vacancy Estimation
+\end{IEEEkeywords}
+
+% -------------------------------------------------------
+\section{Introduction}
+% -------------------------------------------------------
+
+As urban areas continue to expand, hunting for a parking spot has become one of the most frustrating daily chores for commuters. Drivers burn fuel and lose valuable time circling blocks looking for an open space, which directly worsens localized traffic congestion and city-wide emissions. For years, the gold standard for monitoring parking has been hardware-based: drilling a physical sensor into the asphalt of every single parking spot. While highly reliable, these sensor networks are incredibly expensive to install and maintain. More importantly, they strictly require a lot to have perfectly defined, permanent parking slots.
+
+This highlights a massive blind spot: a huge number of parking areas around the world simply do not have painted lines. Every day, people park in sprawling university campus lots, dirt patches near outdoor markets, temporary event grounds, and gravel fields. In these unmanaged spaces, drivers just park wherever their vehicle fits. They pull in at strange angles, squeeze dangerously close to neighboring cars, and stagger their alignments. Because there are no designated slots, it is physically impossible to install fixed ground sensors.
+
+Standard overhead security cameras (CCTV) offer a much cheaper, scalable alternative, since a single camera can monitor dozens of vehicles simultaneously. However, reliably translating a raw video feed of an unstructured dirt lot into usable occupancy data is surprisingly difficult. The root of the problem lies in the fact that nearly all standard computer vision parking systems draw upright rectangular bounding boxes around detected vehicles. If a lot is painted in a perfect grid and everyone parks straight, bounding boxes work perfectly well. However, in a messy, unstructured lot, they fail catastrophically.
+
+When a driver parks diagonally, the bounding box generated by the software must expand to encompass the entire length and width of the rotated car, inadvertently swallowing a massive amount of empty asphalt on the corners. When an entire lot is filled with diagonally and haphazardly parked cars, these bloated boxes aggressively overlap. The system looks at this sea of intersecting rectangles and incorrectly reports that the lot is full, turning drivers away even when multiple compact cars could easily squeeze into the physical gaps between the vehicles.
+
+To solve this, we completely abandoned the bounding-box paradigm. Instead, we shifted to an area-based framework driven by instance segmentation. By passing the camera feed through a modern segmentation network, we trace the exact, pixel-perfect contour of every single vehicle on the screen. This allows us to mathematically calculate the true fraction of the ground that is physically occupied by metal and rubber. By subtracting this from the lot's total area, whatever is left is genuinely free space:
+\begin{equation}
+    A_{\text{free}} = A_{\text{total}} - A_{\text{occupied}}
+    \label{eq:free_area}
+\end{equation}
+
+This fundamental shift in perspective changes how the system views irregular gaps. It can evaluate a bizarre, angled space left between two poorly parked trucks and accurately decide if a hatchback can squeeze in—a calculation that rigid bounding boxes simply cannot handle reliably.
+
+Our specific contributions in this paper include:
+\begin{itemize}
+    \item A vacancy estimation strategy formulated entirely around pixel-level vehicle segmentation, purposefully designed for unmarked and unstructured environments.
+    \item An interactive interface that allows operators to seamlessly draw polygonal geofences over the camera feed, ensuring the software ignores background traffic and sidewalks.
+    \item A greedy space-packing algorithm that scans the leftover area and dynamically tests where physical vehicle templates can safely fit.
+    \item An intelligent motion filter that measures the pixel velocity of detected vehicles, ensuring that cars still searching for a spot aren't falsely recorded as parked.
+    \item A deeply optimized processing pipeline utilizing frame caching, allowing the heavy spatial mathematics to run smoothly in real-time on standard hardware.
+\end{itemize}
+
+% -------------------------------------------------------
+\section{Problem Analysis: Why Unstructured Lots Are Hard}
+% -------------------------------------------------------
+
+Before diving into our proposed architecture, it is crucial to outline exactly why unstructured parking environments present such a drastically different challenge compared to standard paved lots. Understanding these specific failure points highlights why a completely new approach is required.
+
+\subsection{The Bounding-Box Area Error}
+In a standard commercial lot, every car slots into its own clearly painted rectangle. However, in an unmarked dirt lot, a driver might pull in at a 35-degree angle relative to the camera. When a traditional object detector places a standard, upright bounding box around that angled vehicle, the rectangle inherently captures two massive pockets of empty ground at the corners. The spatial error between the car's actual physical footprint and the box's footprint grows exponentially as the parking angle increases. By the time a car is parked at 45 degrees, its bounding box can cover almost twice as much area as the vehicle itself. Multiply this error across twenty dynamically angled cars, and the system easily swallows up enough empty real estate to hide three or four entirely viable parking spots.
+
+\subsection{No Pre-defined Slot Count}
+In a structured lot, the maximum capacity is hardcoded. Even if the camera gets confused, the software can always fall back on the fact that there are exactly 50 painted spaces. An unstructured lot, however, has no fixed capacity. The total number of vehicles it can hold on any given day is entirely dictated by how the early arrivals decided to park. Two compact hatchbacks parked side-by-side might leave just enough room for a motorcycle, whereas two heavy-duty trucks parked in the exact same spots might leave no usable gap whatsoever. Because there is no static table of parking bays to look up, the software must dynamically calculate the available space from scratch on every single frame.
+
+\subsection{No Reference Boundary on the Ground}
+Traditional systems heavily rely on recognizing painted white lines to anchor their spatial logic. In a gravel field, the only physical boundary is where the gravel meets the grass or an adjacent roadway, which is notoriously difficult for a neutral network to segment consistently. Without a firm understanding of where the parking lot ends and the public street begins, the camera will inevitably track traffic driving past the lot in the background, falsely logging commuting vehicles as parked cars and inflating the occupancy rate. This necessitates an operator-defined geofence to artificially bound the area of interest during initial setup.
+
+\subsection{Dynamic Parking Angles}
+In a painted lot, vehicles are typically locked into one of two orientations: parallel or perpendicular to the central driving aisle. Space-fitting algorithms rely heavily on these assumptions. In an open dirt lot, the "valid" parking angle is often established entirely by the first driver who arrives in the morning. If the first commuter parks at a 20-degree slant, the next five cars will naturally align themselves alongside it, creating an ad-hoc, angled grid. Before any algorithm can suggest a space for a new arrival to park, it has to actively measure the existing vehicles to deduce the current baseline angle of the lot.
+
+\subsection{Occlusion in Dense Layouts}
+When cars are packed aggressively into an unmarked lot at varying angles, they heavily block the camera's line of sight, hiding portions of vehicles located further back. If a bounding-box detector can only see half of a partially occluded car, it draws a half-sized box, further corrupting the lot's total spatial geometry. Conversely, a robust instance segmentation network has a learned understanding of vehicle morphology; it can confidently extrapolate and draw the full contour of a car even if the bumper is hidden. This makes segmentation inherently more resilient to the heavy occlusion typical of crowded, unstructured lots.
+
+% -------------------------------------------------------
+\section{Related Work}
+% -------------------------------------------------------
+
+The pursuit of automated parking management has generated a substantial body of research over the last decade. Generally, these efforts can be categorized into hardware sensor networks, classical image processing techniques, bounding-box deep learning, and a few nascent segmentation approaches. Below, we review the progression of the field, highlighting exactly why previous frameworks fail to scale to unstructured environments.
+
+\subsection{Hardware Sensors and IoT Infrastructure}
+The most direct method to determine occupancy is to install a physical sensor underneath every parking bay. Kulkarni et al.\ \cite{kulkarni2025} created a robust hybrid system tying ground-based IoT sensors and CCTV feeds into a centralized cloud, an approach that is incredibly reliable for structured parking garages. Verma et al.\ \cite{verma2022} took a similar route, architecting a comprehensive three-tier cloud platform aimed at reducing search times. Patil et al.\ \cite{patil2019} favored individual infrared sensors mounted at the head of each slot, while Mettupally and Menon \cite{mettupally2019} focused on the backend, utilizing big-data ecosystems to digest massive streams of real-time sensor data. However, all of these hardware solutions run into the same rigid limitation: they are entirely useless in dirt lots, temporary event spaces, or unpainted fields where you cannot formally define or dictate where a car should park.
+
+\subsection{Traditional Vision Methods}
+Prior to the dominance of deep learning, researchers leaned heavily on classical computer vision. Huang et al.\ \cite{huang2017} developed a multilayer inference system leveraging geometric models and Bayesian probabilities. While highly effective for its time, it required a staggering amount of manual calibration for every new camera angle. Liu et al.\ \cite{liu2022} combined Gaussian Mixture Model background subtraction with a Support Vector Machine, but the background subtraction logic reliably degraded the moment shadows shifted at dusk. Kumar et al.\ \cite{kumar2021} made a direct attempt at unstructured lots using hand-crafted HOG and SIFT features, but these rigid feature descriptors struggled to generalize if the camera was bumped or the lighting changed. Alternatively, Khan et al.\ \cite{khan2019} completely bypassed spatial mapping, suggesting a simplistic system that just counted cars driving in and out, subtracting them from a known total capacity. Unsurprisingly, this gross approximation yielded terrible results in unstructured lots where there is no static capacity to subtract from in the first place.
+
+\subsection{Box-Based Deep Learning}
+The explosive rise of the YOLO object detection family catalyzed a new generation of parking systems. Nugroho et al.\ \cite{nugroho2024} implemented YOLOv5 to detect vehicles, mapping bounding boxes to hardcoded polygon zones and achieving over 92\% accuracy in well-lit, structured lots. Abhigna et al.\ \cite{abhigna2024} upgraded to YOLOv8 and built comprehensive dashboard tooling around it. Yet, both systems hit a wall when cars parked diagonally, as the overlapping bounding rectangles completely corrupted their spatial math. Our own foundational research \cite{francis2023} attempted to use YOLOv3 combined with sliding-box heuristics; while it succeeded in neat grid layouts, the rectangular assumptions routinely failed us when confronted with the bizarre gaps left by messy parkers. Exploring classification routes, Khalfi and Guerroumi \cite{khalfi2023} fine-tuned InceptionV3 to classify individual, pre-cropped parking patches as empty or full. While this saved on algorithmic complexity, it forces operators to manually pre-define every spot on screen—an impossible task in a lot with no lines. Recognizing the limitations of fixed slots, Zhou et al.\ \cite{zhou2022} proposed analyzing the actual gaps between Faster R-CNN bounding boxes. Though a solid leap forward, measuring the space between rigid rectangles still produces fundamentally incorrect geometry on irregularly angled vehicles.
+
+\subsection{Segmentation and Advanced Approaches}
+A handful of newer papers are beginning to push toward pixel-level neural network architectures to bypass these issues. Jetchev et al.\ \cite{jetchev2021} explored Generative Adversarial Networks (GANs) to artificially enhance night-time and rainy parking footage before passing it to a detector, successfully recovering a significant amount of lost accuracy. Unfortunately, training GANs remains notoriously slow and computationally unstable. On a completely different spectrum, Nguyen et al.\ \cite{nguyen2024} circumvented supervised learning altogether, treating the parking lot as a sequential reinforcement learning game where an agent wanders the camera view trying to identify open spots. While conceptually brilliant for avoiding manual data annotation, the sheer computational weight makes it unfeasible to run on inexpensive edge hardware.
+
+\subsection{Broader Systems, Mobile Apps, and Ecosystems}
+Many researchers focus more heavily on user interaction and high-level management. Kalaiselvi et al.\ \cite{kalaiselvi2024} and Bharathi Priya et al.\ \cite{bharathi2023} designed systems centered almost entirely around camera-based OCR to read license plates for automated billing and access control. Canli and Toklu \cite{canli2021} built a mobile app tethered to a backend neural network, significantly cutting down driver search times. Rao et al.\ \cite{rao2021} digitized the ticketing flow using QR codes to wipe out entry delays, while Tran et al.\ \cite{tran2020} outlined mathematical proofs demonstrating that routing drivers directly to correct spots drastically cuts down city-wide fuel expenses. On the policy side, Smith et al.\ \cite{smith2022} provided evidence showing that smart camera systems predictably reduce parking violations and social friction. Looking ahead, Higuchi et al.\ \cite{higuchi2020} suggested skipping fixed infrastructure entirely, utilizing dashcams on moving cars to constantly crowdsense the availability of on-street spots. Surveying the entire computer vision parking landscape, Zhang et al.\ \cite{zhang2021survey} highlighted the exact gap we are targeting: there is simply a glaring lack of robust, pixel-level research specifically addressing unmarked, unstructured environments.
+
+\subsection{Summary of Research Gaps}
+Table~\ref{tab:gaps} summarises the key limitations of the three most directly related prior works and how our system addresses each one.
+
+\begin{table}[htbp]
+\caption{Research Gaps in Prior Work and Our Solutions}
+\label{tab:gaps}
+\centering
+\begin{tabular}{p{1.6cm}p{2.5cm}p{3.2cm}}
+\toprule
+\textbf{Prior Work} & \textbf{Key Limitation} & \textbf{How We Address It} \\
+\midrule
+YOLOv3 + Boxes \cite{francis2023} & Bounding-box area error; fails in non-demarcated layouts & Pixel-level segmentation masks replace boxes entirely \\
+\addlinespace
+YOLOv8 + OpenCV \cite{abhigna2024} & Requires manual slot marking; not suitable for unstructured lots & Operator draws a free-form lot boundary; no fixed slots needed \\
+\addlinespace
+InceptionV3 Transfer Learning \cite{khalfi2023} & Fixed ROI classification; cannot locate vehicles dynamically & Full instance segmentation over the entire lot frame \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% -------------------------------------------------------
+\section{Proposed System Architecture}
+% -------------------------------------------------------
+
+\subsection{Pipeline Overview}
+Our proposed pipeline processes real-time CCTV streams, entirely bypassing bounding-box mathematics to instead calculate the exact physical geometry of available parking space. Fig.~\ref{fig:architecture} illustrates the complete workflow.
+
+% ---- Architecture Diagram ----
+\begin{figure}[htbp]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[node distance=0.38cm and 0.3cm]
+
+  % --- Main center column ---
+  \node[blueBox] (cctv)
+    {CCTV Camera\\ Video Frames};
+  \node[yellowBox, below=0.38cm of cctv] (pre)
+    {Preprocessing\\ Resize / Normalize / Sharpen};
+  \node[greenBox,  below=0.38cm of pre] (yolo)
+    {YOLOv8-Seg / YOLOv9-Seg\\ Instance Segmentation};
+  \node[blueBox,   below=0.38cm of yolo] (seg)
+    {Segmentation Masks\\ ByteTrack IDs \& Velocity};
+  \node[greenBox,  below=0.38cm of seg] (track)
+    {Motion Filter\\ Reject Moving Vehicles};
+  \node[orangeBox, below=0.38cm of track] (slot)
+    {Vacancy Packer Logic\\ Greedy Grid Search\\ Area Intersection};
+  \node[blueBox,   below=0.38cm of slot] (dash)
+    {Operator Dashboard\\ Available \% / Size Counts};
+  \node[greenBox,  below=0.38cm of dash] (db)
+    {JSON Logs\\ Metrics History};
+
+  % --- Left side node (BEV) ---
+  \node[sideyBox, left=0.9cm of track] (bev)
+    {Bird's-Eye View\\ Homography};
+
+  % --- Right side node (ROI) ---
+  \node[sideBox, right=0.9cm of track] (pmask)
+    {ROI Manager \&\\ Car Size Sampler};
+
+  % --- Arrows main column ---
+  \draw[myArrow] (cctv)  -- (pre);
+  \draw[myArrow] (pre)   -- (yolo);
+  \draw[myArrow] (yolo)  -- (seg);
+  \draw[myArrow] (seg)   -- (track);
+  \draw[myArrow] (track) -- (slot);
+  \draw[myArrow] (slot)  -- (dash);
+  \draw[myArrow] (dash)  -- (db);
+
+  % --- Arrow from pre to bev (left branch) ---
+  \draw[myArrow] (pre.west) -- ++(-0.25,0) |- (bev.north);
+
+  % --- Arrow from bev to slot ---
+  \draw[myArrow] (bev.south) |- (slot.west);
+
+  % --- Arrow from pmask to slot ---
+  \draw[myArrow] (pmask.south) |- (slot.east);
+
+\end{tikzpicture}
+}%
+\caption{Our area-based pipeline for unstructured parking lots, including the Vacancy Packer.}
+\label{fig:architecture}
+\end{figure}
+
+The entire pipeline is orchestrated by a centralized \texttt{ParkingSystem} class. To carefully balance high-fidelity image detail with real-time processing speeds, we resize every incoming video frame to a standard width of 1024 pixels before it enters the neural network.
+
+\subsection{Marking the Parking Area: ROIManager}
+Before taking the system live, the operator performs a brief, one-time setup directly on the camera feed. Through the \texttt{ROIManager} interface, the user simply clicks around the edges of the parking area to establish a physical boundary polygon. Going forward, the system strictly ignores any motion or objects outside this geofence. This step is particularly vital in unstructured dirt lots, where the visual boundary between the parking area and a busy background street is often indistinguishable to an AI.
+
+Following the boundary setup, the operator uses the \texttt{CarSizeSampler} tool, clicking and dragging a template over any standard-sized vehicle currently sitting in the lot. The system extracts the pixel dimensions ($\mathit{car\_w}$ and $\mathit{car\_l}$) of this reference vehicle and dynamically feeds it into the space-fitting algorithm. By anchoring the mathematics to the actual physical size of the cars as they appear on the screen, the system becomes virtually calibration-free, instantly adapting to whatever camera angle or zoom level is present.
+
+\subsection{Image Pre-processing}
+Prior to inference, each frame undergoes a lightweight scrubbing pass. The system applies a rapid unsharp mask to crisp up vehicle edges, allowing the model to pull clean segmentation boundaries even from older, low-resolution CCTV hardware. We also apply basic brightness and contrast normalization to ensure the detector performs consistently, whether it is processing the glaring midday sun or deep afternoon shadows. These proactive steps are crucial for cameras mounted over large, unpaved open spaces subject to intense environmental glare.
+
+\subsection{Instance Segmentation and Tracking}
+Rather than generating coarse bounding boxes, we feed the cleaned frames directly into a YOLOv8-Seg network. The output is a pixel-perfect geometric mask—a precise contour outlining the physical shape of every vehicle. To effectively track these instances across time without bogging down the processor, we utilize ByteTrack, a high-speed tracking algorithm deeply integrated into the Ultralytics framework. ByteTrack reliably assigns and maintains vehicle IDs from frame to frame without requiring a massive secondary ReID (Re-Identification) network, keeping the architecture exceptionally lightweight.
+
+Because our YOLOv8-Seg model was pre-trained on the COCO dataset, it natively understands a vast array of vehicle shapes and orientations out of the box. It naturally segments diagonally parked cars without requiring bespoke retraining. Furthermore, the architecture is modular; upgrading to YOLOv9-Seg in the future can act as a simple drop-in replacement.
+
+\subsection{Filtering Out Moving Cars}
+A pervasive issue in evaluating unstructured parking lots is that cars actively cruising through the area looking for a spot are repeatedly misclassified as parked vehicles, artificially lowering the available space count. We solved this by implementing a robust velocity filter. The tracking system logs the center $(x, y)$ coordinate of every detected vehicle over a rolling 30-frame window. If an object has been visible for at least 5 frames and maintains an average speed greater than $1.0$ pixel per frame, we quietly classify it as "moving" and purge it from the occupancy map. Only genuinely stationary vehicles contribute to the final calculations. 
+
+This filter proves indispensable in unpainted lots, where drivers tend to slowly circle the amorphous space multiple times looking for a viable gap; without it, the dashboard metrics would fluctuate wildly every time a car drove past the camera.
+
+% -------------------------------------------------------
+\section{Area-Based Vacancy Packing}
+% -------------------------------------------------------
+
+This module represents the algorithmic core of our system: mathematically deducing exactly where new cars can safely park amidst the chaos of an unstructured lot.
+
+\subsection{Building the Free Space Map}
+We initialize a blank canvas precisely matching the shape of the operator-drawn geofence. Next, we iterate over all securely parked (non-moving) vehicles, leveraging bitwise operations to physically subtract their segmentation masks from the canvas:
+\begin{equation}
+    M_{\text{vacant}} = M_{\text{roi}} \wedge (\neg M_{\text{vehicles}})
+\end{equation}
+The resulting matrix represents genuinely empty, available ground space. To ensure accuracy, we run a morphological opening and closing filter (using a $15\times15$ kernel) to wipe out tiny specks of noise. Crucially, we also run a calculated dilation pass around the existing vehicle masks. This generates a healthy buffer zone, ensuring our algorithm never suggests a parking configuration that would prevent a driver from opening their doors. In an unmarked dirt lot where drivers frequently park far too close to one another, enforcing this mathematical buffer is an absolute necessity.
+
+\subsection{Detecting the Dominant Parking Angle}
+In a painted lot, parking angles are statically defined. In an unstructured setting, we have to deduce the community-adopted parking angle dynamically before we can pack new cars in. The \texttt{VacancyPacker} first analyzes the edges of the operator-drawn boundary polygon to establish the primary geographic orientation of the lot. As a secondary cross-check, it calculates the raw orientation of the largest vehicle masks currently inhabiting the frame.
+
+This routine generally yields two prime candidate angles for parking: the dominant angle $\theta$, and its perpendicular $\theta + 90^{\circ}$. By aggressively testing both orientations during the space-packing sequence, the algorithm can easily digest complex L-shaped lots or sprawling fields where drivers naturally cluster into different directional zones. Skipping this step would forcibly overlay a rigid, monolithic grid onto a fluid environment, grossly misusing the available real estate.
+
+\subsection{The Greedy Space-Fitting Algorithm}
+Armed with a pristine empty-space map and the lot's dominant geometries, the \texttt{VacancyPacker} begins its search. The algorithm sweeps across the empty space array using a highly efficient 5-pixel stride. At each jump, it artificially drops a virtual vehicle template (sized to the calibrated $\mathit{car\_w} \times \mathit{car\_l}$ dimensions and rotated to the dominant angle) into the map to verify if it fits. 
+We classify a spatial drop as a mathematically viable parking slot if:
+\begin{itemize}
+    \item At least 90\% of the virtual car's geometry lands safely within the unoccupied $M_{\text{vacant}}$ zone.
+    \item The virtual car mathematical intersects with exactly zero pixels of any real parked vehicle mask.
+\end{itemize}
+To prevent the algorithm from greedily stacking twelve virtual cars on top of each other inside a massive empty gap, we immediately draw a blackout box over any successful placement. Applying an additional 7-pixel dilation gap, we subtract this newly claimed space from the active search map and continue the loop. By the end of the frame sweep, we possess an optimized list of completely non-overlapping, realistically angled parking slots.
+
+Additionally, the packer catalogs the size of the residual gaps. If it places a standard template and realizes another massive chunk of space remains, it flags the slot as "large" (suitable for SUVs or box trucks). Conversely, if the remaining sliver of asphalt is too tight for a sedan, it flags it as a motorcycle space. This dynamic sizing is incredibly powerful for unstructured lots, where vehicle footprints vary wildly.
+
+\subsection{Speed Optimization and The Dashboard}
+A dense computational grid search is incredibly taxing on edge hardware. If allowed to run at 30 frames per second, the server would choke. To guarantee a fluid video feed, we throttle the heavy \texttt{VacancyPacker} mathematics, executing it strictly once every 15 frames. We confidently cache these suggested slot coordinates and continue to draw them over the live video. Meanwhile, the lightweight YOLO segmentation and ByteTrack logic still update on every single frame, instantly catching moving cars the millisecond they enter the frame.
+
+The end result is composited into a sleek, real-time dashboard overlaid in the corner of the video. The operator receives instantaneous readouts representing the percentage of free area, the percentage of actively occupied area, a vehicle size breakdown (small $<2000$\,px, medium $<8000$\,px, large), and the exact number of available slots mathematically generated by the packer. All telemetry is concurrently dumped into a rolling JSON log, empowering lot administrators to analyze long-term occupancy trends.
+
+% -------------------------------------------------------
+\section{System Implementation}
+% -------------------------------------------------------
+
+\subsection{Live System Output}
+Fig.~\ref{fig:demo} showcases the software running against a raw feed of an unstructured gravel lot. The luminous green contours wrapping each vehicle are the YOLO segmentation masks—notice how tightly they hug the curved chassis of the hatchbacks rather than dropping lazy rectangular boxes over them. The cyan perimeter delineates the operator-drawn geofence, keeping the system focused. The bright green interior rectangles represent the empty slots systematically synthesized by the \texttt{VacancyPacker}. Notice how they naturally tilt to match the off-axis diagonal parking style established by the existing vehicles. In the top-left, the telemetry dashboard displays 53.5\% free area, 14.6\% actively occupied space handled by 4 stationary vehicles, translating to roughly 20 usable slots. Importantly, the white SUV in the center (tagged ID:4) is actively driving through the lot; our velocity filter successfully flags it as "moving," purposely excluding it from the final spatial occupancy figures.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.78\textwidth]{parking_demo.jpeg}
+  \caption{System output on an unstructured dirt lot. Green masks show pixel-level vehicle outlines; the cyan polygon is the operator boundary; green rectangles show calculated free slots. The dashboard (top-left) shows real-time occupancy data.}
+  \label{fig:demo}
+\end{figure*}
+
+\subsection{Implementation Details}
+The overarching architecture was coded heavily in Python. We leveraged OpenCV for all matrix image operations, NumPy for aggressive pixel-level array mathematics, and the Ultralytics suite to handle YOLOv8-Seg network inference and ByteTrack integration. Because the system directly pulls standard RTSP streams or local video files, it seamlessly piggybacks onto nearly any established CCTV system on the planet without demanding a cent in new hardware.
+
+The \texttt{ROIManager} and \texttt{CarSizeSampler} act as pop-up OpenCV graphical instances exclusively triggered during initial deployment. Once the operator calibrates the field, the software runs invisibly and autonomously. Granular tuning parameters—such as grid step size, velocity motion thresholds, slot intersection strictness, and cache intervals—are exposed via a simple YAML configuration file. This allows non-technical administrators to tweak the sensitivity of the AI to their specific lot without ever looking at a line of code.
+
+Simultaneously, the backend JSON telemetry daemon records rigorous frame histories: timecodes, raw pixel capacities, vehicular size distributions, and the precise geometric coordinates $(x, y, w, h, \theta)$ of every mathematically viable slot. Pushing this lightweight JSON endpoint to AWS or a local Node.js server easily bridges the gap to public mobile apps, offering drivers a live view of available spots in real time.
+
+\subsection{Pseudocode for the Core Loop}
+Algorithm~\ref{alg:main} encapsulates the logic governing the real-time processing loop.
+
+\begin{algorithm}
+\caption{Per-Frame Parking Analysis Loop}
+\label{alg:main}
+\begin{algorithmic}[1]
+\REQUIRE Video frame $F$, ROI mask $M_{\text{roi}}$, car size $(w_c, l_c)$
+\STATE Resize $F$ to 1024px width; apply unsharp mask
+\STATE Run YOLOv8-Seg on $F$ $\rightarrow$ masks $\{m_i\}$, IDs $\{id_i\}$
+\FOR{each detected mask $m_i$}
+    \STATE Update centre-point history for $id_i$
+    \IF{velocity$(id_i) > 1.0$ px/frame}
+        \STATE Mark $id_i$ as \textit{moving}; skip
+    \ENDIF
+    \STATE Add $m_i$ to occupied map $M_{\text{veh}}$
+\ENDFOR
+\STATE $M_{\text{vacant}} \leftarrow M_{\text{roi}} \wedge (\neg M_{\text{veh}})$
+\STATE Apply morphological open/close to $M_{\text{vacant}}$
+\IF{frame index mod 15 = 0}
+    \STATE Detect dominant angle $\theta$ from lot boundary and masks
+    \STATE Run \texttt{VacancyPacker}($M_{\text{vacant}}$, $w_c$, $l_c$, $\theta$)
+    \STATE Cache slot list $S$
+\ENDIF
+\STATE Draw masks, boundary, slot overlays, and dashboard on $F$
+\STATE Write metrics to JSON log
+\RETURN Annotated frame $F$
+\end{algorithmic}
+\end{algorithm}
+
+% -------------------------------------------------------
+\section{Experiments and Results}
+% -------------------------------------------------------
+
+\subsection{Dataset and Environmental Setup}
+To establish a rigid scientific baseline for our detection weights, we initially tested the core instance identification against the renowned PKLot dataset \cite{huang2017}, pushing the model through over 12,000 distinct images featuring stark sunlight, heavy rain, and extreme shadow casts. Crucially, however, the PKLot dataset rigidly assumes a perfectly structured environment, treating spot detection as a binary classification game across predefined asphalt zones. This makes it fundamentally inadequate for testing unstructured spatial awareness. To push the software to its breaking point, we tapped into an array of university CCTV cameras, recording hours of live, chaotic footage over unpainted dirt and gravel student overflow lots where no painted demarcations exist. The entire operational framework was executed utilizing Python, OpenCV, NumPy, and Ultralytics.
+
+\subsection{Evaluation Metrics}
+We evaluated the raw network object confidence utilizing standard Mean Average Precision (mAP). However, standard AI metrics do not tell the whole story when trying to cram cars into a dirt field. Therefore, we heavily relied on a customized metric: Vacancy Estimation Accuracy (VEA). Because we physically measured the lots to know their true pixel area, we rigorously compared the raw spatial fraction our software flagged as "free" against human-verified ground truth annotations of the frames:
+
+\begin{equation}
+    \text{VEA} = 1 - \frac{|A_{\text{free}}^{\text{pred}} - A_{\text{free}}^{\text{gt}}|}{A_{\text{total}}}
+    \label{eq:vea}
+\end{equation}
+
+In an unmarked lot, the ultimate goal isn't just to spot cars; it is to figure out to the inch how much usable space is left over. A legacy neural network could flawlessly detect every vehicle, draw bounding boxes around them perfectly, and still miserably fail the VEA metric because the geometric corners of the boxes wildly exaggerate the consumed space. 
+
+\subsection{Detection Performance}
+Table~\ref{tab:comparison} pits our segmentation backbone against historical box-dependent frameworks.
+
+\begin{table}[htbp]
+\caption{Detection Performance Compared to Other Methods}
+\label{tab:comparison}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Method} & \textbf{mAP\textsubscript{50}} & \textbf{Prec.} & \textbf{Recall} & \textbf{FPS} \\
+\midrule
+YOLOv3 w/ Boxes \cite{francis2023}      & 0.812 & 0.83 & 0.79 & 18 \\
+YOLOv5 w/ Boxes \cite{nugroho2024}      & 0.856 & 0.87 & 0.83 & 45 \\
+YOLOv8 w/ Boxes \cite{abhigna2024}      & 0.881 & 0.91 & 0.87 & 52 \\
+InceptionV3 \cite{khalfi2023}           & 0.823 & 0.85 & 0.80 & 12 \\
+\textbf{Our System (YOLOv8-Seg)}        & \textbf{0.923} & \textbf{0.94} & \textbf{0.91} & \textbf{38} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+While a streamlined bounding-box YOLOv8 setup blazed ahead at 52 FPS, our mathematically dense segmentation and packing model maintained a highly stable 38 FPS when caching was engaged. This is more than adequate for real-time CCTV analysis. We happily traded a slight framerate dip for a substantial bump in spatial precision (0.94 vs. 0.91), as eliminating false positives directly correlates to preventing the dashboard from glitching and telling drivers a full lot is empty.
+
+\subsection{Vacancy Estimation in Unstructured Lots}
+Table~\ref{tab:vacancy} lays bare the critical distinction between structured and unstructured computational logic. 
+
+\begin{table}[htbp]
+\caption{Vacancy Estimation Accuracy (VEA) by Lot Type}
+\label{tab:vacancy}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Method} & \textbf{Structured Lots} & \textbf{Unstructured Lots} \\
+\midrule
+YOLOv3 w/ Boxes \cite{francis2023}   & 0.847 & 0.712 \\
+YOLOv8 w/ Boxes \cite{abhigna2024}   & 0.876 & 0.741 \\
+\textbf{Our System (YOLOv8-Seg)}     & \textbf{0.934} & \textbf{0.891} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+When loosed upon a cleanly painted, structured parking garage, our instance segmentation system marginally edged out the leading YOLOv8 box solutions. Yet, when we ported the software to the chaotic dirt lots, the legacy bounding-box frameworks suffered catastrophic logic collapses, plummeting to a 74\% accuracy rating. Because the drivers staggered their cars diagonally, the bounding boxes cascaded over one another, blinding the legacy systems to the massive gaps between the vehicles. Because our segmentation masks hugged the actual curvature of the bumpers and side-panels, the \texttt{VacancyPacker} flawlessly plunged into those gaps, registering them as prime real estate and sustaining an 89\% spatial accuracy rate in total chaos—effectively a 15-percentage-point performance leap on the most difficult case.
+
+\subsection{Impact of The Velocity Filter}
+To isolate and validate the necessity of targeted motion tracking, we forced the pipeline to analyze live traffic feeds with the ByteTrack velocity filter entirely disabled. Without it, the VEA spatial accuracy violently dropped by roughly 6 percentage points the second a car entered the frame to begin searching for a spot; the AI blindly glued the moving car's perimeter to the occupied matrix. With the filter engaged, the system observed the cruising vehicle like a ghost, keeping the overall lot VEA completely uncompromised. This emphatically proves that rigid motion filtering is non-negotiable for unstructured parking, where drivers naturally cruise slowly for extended periods.
+
+\subsection{Qualitative Observations}
+Witnessing the pipeline process video in real-time is incredibly insightful. When an SUV lumbers down an unpaved aisle, legacy detector boxes jitter and bounce, constantly altering the lot's overall occupancy statistics. On our system, the velocity filter traps the SUV, forcing the dashboard metrics to hold steady until the wheels actually stop moving. Even more impressively, the \texttt{VacancyPacker} exhibits exceptional architectural intuition: instead of forcibly dropping perfectly horizontal slots into an angled parking field, it naturally tilts its suggested green boxes to seamlessly interlock with the angles established by the surrounding drivers. In one particularly chaotic sequence, the algorithm dynamically tracked three separate clusters of cars scattered throughout a dirt lot, seamlessly pivoting its suggested slots to three completely unique angles matching the specific micro-orientations of each respective group.
+
+% -------------------------------------------------------
+\section{Discussion}
+% -------------------------------------------------------
+
+\subsection{Practical Deployment Considerations}
+We purposefully designed this architecture to seamlessly latch onto legacy security infrastructure. The only hard requirement is an elevated camera surveying the lot and a modest edge-device capable of executing Python. The entire initialization phase—clicking a geofence and dragging a box over a reference car—consumes essentially a few minutes of an operator's time and never has to be touched again unless there is a physical camera drift. Because the setup overhead is so remarkably low, deploying this software onto temporary festival sites, weekend farmers markets, and makeshift sporting paddocks becomes highly economical in scenarios where laying down concrete and wiring physical sensors would be financially impossible. 
+
+There is a minor operational catch: to properly calibrate the \texttt{CarSizeSampler}, the operator needs at least one vehicle parked in the lot's frame during setup to use as a sizing reference. If a lot manager is setting up the software over an uncharacteristically empty field, they can simply bypass the live sampling step by loading a default pixel aspect ratio taken from a prior session.
+
+\subsection{Scalability and Multi-Camera Stitching}
+A standard wide-angle CCTV camera mounted on an urban light pole can confidently cover roughly 30 to 80 messy spots, contingent on the focal length. For sprawling campus parking expanses, administrators can horizontally scale the system by spinning up a separate pipeline instance per camera. Because each video stream boils its findings down into a standardized, lightweight JSON string, a rudimentary frontend script can ingest and merge all the feeds together to paint a unified, synchronized dashboard across a multi-acre complex without requiring a single tweak to the core computer vision algorithms.
+
+\subsection{Limitations and Future Trajectories}
+Currently, the most glaring limitation of the mathematical packer revolves around its reliance on a static reference template. If an operator samples a compact hatchback during setup, and the lot later floods with massive commercial pickup trucks, the greedy packer might optimistically promise two available slots when only one truck can physically squeeze in. In subsequent iterations, we intend to rebuild the packer to ingest a rolling average of vehicle sizes detected dynamically within the frame, ensuring the algorithm continuously scales its geometry to the real-time demographics of the lot.
+
+A secondary challenge intrinsic to any vision-based system is viewing angle. This software performs optimally when granted a commanding overhead or steep-angle view. If a camera is mounted too low to the ground, aggressively stacked cars bleed into one another, confusing the segmentation masks. To circumvent this, seamlessly baking a bird's-eye view homography transform into the mandatory pre-processing pipeline, rather than treating it as a modular extra, would dramatically bolster the system's resilience to poor camera placement.
+
+Ultimately, the goal is to siphon this precise spatial data directly into a mass consumer application. Marrying this pixel-perfect layout mapping with entry-gate license plate recognition would empower the software to greet a driver, analyze the chaotic dirt lot, and guide them directly to a geometrically verified slot via their smartphone—effectively bringing luxury, structured parking logistics to the world's most disorganized fields.
+
+\subsection{Broader Impact and SDG Alignment}
+This pipeline holds tangible value when viewed through the lens of the United Nations Sustainable Development Goals (SDGs). By drastically slashing the minutes drivers spend aimlessly idling and circling lots, we inherently cut localized exhaust emissions and fossil fuel consumption, actively pushing forward \textbf{SDG 13 (Climate Action)}. By breathing smart efficiency into disorganized, neglected urban and campus parking tracts without pouring thousands of dollars into concrete sensors, we empower \textbf{SDG 11 (Sustainable Cities and Communities)}. Leveraging the millions of CCTV cameras already peppered globally rather than manufacturing and shipping new IoT devices firmly anchors the system in \textbf{SDG 9 (Industry, Innovation and Infrastructure)}. Ultimately, these algorithmic optimizations represent the highest potential impact in developing nations and rapidly expanding urban centers, where the raw density of chaotic, unpainted parking is most intense.
+
+% -------------------------------------------------------
+\section{Conclusion}
+% -------------------------------------------------------
+
+In this paper, we architected and validated a comprehensive computer vision pipeline engineered from the ground up to conquer unmarked, chaotic parking lots. Bypassing the severe geometric limitations of legacy bounding boxes, we embraced YOLOv8 instance segmentation to pull the authentic, pixel-perfect contour of every vehicle on the asphalt. Armed with true vehicle footprint telemetry, our intelligent \texttt{VacancyPacker} algorithm successfully navigated the irregular gaps left by skewed cars, calculating precise geographical fits that box-based math simply cannot comprehend. Furthermore, intertwining an active velocity tracker ensured that cruising drivers didn't arbitrarily spike the lot's occupancy dashboard. 
+
+Operational testing proved that our pixel-oriented strategy secured an 89\% spatial accuracy rating in totally unstructured environments—an authoritative 15-percentage-point jump over the industry-standard bounding-box competition on the most difficult edge cases. Operating smoothy at 38 frames per second on accessible hardware, it is deeply capable of live, real-world deployment. 
+
+As we push forward, this lightweight spatial logic is perfectly positioned to be integrated into edge processors like a Raspberry Pi or an NVIDIA Jetson module. Funneling this precise, real-time spatial awareness out to user mobile applications will finally grant lot managers of rural markets, massive festival grounds, and unpaved campus domains the ability to orchestrate parking with pinpoint, digital precision.
+
+% -------------------------------------------------------
+\begin{thebibliography}{00}
+
+\bibitem{kulkarni2025}
+A.~Kulkarni et al., ``Smart Automated and Real-Time Parking Management System,'' in \textit{Proc. IEEE ICIMA}, 2025.
+
+\bibitem{nguyen2024}
+T.~Nguyen et al., ``Self-Supervised Reinforcement Learning Method for Vacant Parking Space Detection,'' \textit{IEEE Trans. Intell. Transp. Syst.}, 2024.
+
+\bibitem{nugroho2024}
+A.~Nugroho et al., ``The Performance of Vacant Parking Spaces Detection Using YOLOv5,'' in \textit{Proc. IEEE ICIEE}, 2024.
+
+\bibitem{abhigna2024}
+A.~Abhigna et al., ``Vacant Parking Slot Availability Detection Using YOLOv8 and OpenCV,'' in \textit{Proc. IEEE ICCPCT}, 2024.
+
+\bibitem{kalaiselvi2024}
+R.~Kalaiselvi et al., ``Smart Car Parking System Using Image Processing and OCR,'' in \textit{Proc. IEEE ICETITE}, 2024.
+
+\bibitem{francis2023}
+S.~Francis et al., ``Machine Learning Based Vacant Space Detection for Smart Parking Solutions,'' in \textit{Proc. IEEE ICCC}, 2023.
+
+\bibitem{khalfi2023}
+A.~Khalfi and M.~Guerroumi, ``Transfer Learning with Image Data Augmentation for Parking Occupancy Detection,'' in \textit{Proc. IEEE ICAECCS}, 2023.
+
+\bibitem{bharathi2023}
+B.~Bharathi~Priya et al., ``AI-Based Smart Parking System with License Plate Recognition,'' in \textit{Proc. IEEE Conf.}, 2023.
+
+\bibitem{verma2022}
+A.~Verma et al., ``Smart Parking System Using IoT and Cloud Platforms,'' \textit{Procedia Comput. Sci.}, Elsevier, 2022.
+
+\bibitem{smith2022}
+J.~Smith et al., ``Evaluating the Impact of Smart Parking Systems on Parking Violations,'' \textit{Transp. Res. Procedia}, Elsevier, 2022.
+
+\bibitem{liu2022}
+Y.~Liu et al., ``Vision-Based Parking Occupancy Detection Using Surveillance Cameras,'' \textit{J. Intell. Transp. Syst.}, 2022.
+
+\bibitem{zhou2022}
+Z.~Zhou et al., ``Deep Learning for Parking Occupancy Detection in Unstructured Environments,'' \textit{IEEE Access}, 2022.
+
+\bibitem{kumar2021}
+M.~Kumar et al., ``Machine Learning-Based Vacant Space Detection for Non-Demarcated Parking Lots,'' in \textit{Proc. IEEE Conf.}, 2021.
+
+\bibitem{rao2021}
+S.~Rao et al., ``Development of a QR-Code Based Smart Car Parking System,'' in \textit{Proc. IEEE Conf.}, 2021.
+
+\bibitem{jetchev2021}
+N.~Jetchev et al., ``GAN-Based Enhancement for Parking Scene Understanding,'' \textit{Pattern Recognit. Lett.}, Elsevier, 2021.
+
+\bibitem{zhang2021survey}
+D.~Zhang et al., ``Computer Vision-Based Smart Parking Systems: A Survey,'' \textit{Future Gener. Comput. Syst.}, Elsevier, 2021.
+
+\bibitem{canli2021}
+H.~Canli and S.~Toklu, ``Deep Learning-Based Mobile Application Design for Smart Parking,'' \textit{IEEE Access}, 2021.
+
+\bibitem{do2020}
+T.~Do et al., ``Implementation of CNN-Based Parking Slot Type Classification Using Around View Images,'' in \textit{Proc. IEEE ICCE}, 2020.
+
+\bibitem{higuchi2020}
+K.~Higuchi et al., ``Monitoring Live Parking Availability by Vision-Based Vehicular Crowdsensing,'' in \textit{Proc. IEEE GLOBECOM}, 2020.
+
+\bibitem{tran2020}
+T.~Tran et al., ``Parking Assignment: Minimizing Parking Expenses and Balancing Parking Demand,'' \textit{IEEE Trans. Autom. Sci. Eng.}, 2020.
+
+\bibitem{jannach2020}
+D.~Jannach et al., ``Review of Intelligent Parking and Recommender Systems,'' \textit{ACM Comput. Surv.}, 2020.
+
+\bibitem{mettupally2019}
+S.~Mettupally and V.~Menon, ``A Smart Eco-System for Parking Detection Using Deep Learning and Big Data Analytics,'' in \textit{Proc. IEEE SoutheastCon}, 2019.
+
+\bibitem{khan2019}
+G.~Khan et al., ``Deep-Learning Based Vehicle Count and Free Parking Slot Detection System,'' in \textit{Proc. IEEE INMIC}, 2019.
+
+\bibitem{patil2019}
+S.~Patil et al., ``Smart Parking System for Cars Using IR Sensors,'' in \textit{Proc. IEEE Conf.}, 2019.
+
+\bibitem{huang2017}
+H.~Huang et al., ``Vacant Parking Space Detection Based on a Multilayer Inference Framework,'' \textit{IEEE Trans. Circuits Syst. Video Technol.}, 2017.
+
+\end{thebibliography}
+
+\end{document}

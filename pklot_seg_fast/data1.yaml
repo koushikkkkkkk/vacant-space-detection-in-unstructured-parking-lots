@@ -1,0 +1,5 @@
+path: C:/Users/ram/Downloads/pklot_seg_fast
+test: test/images
+
+nc: 1
+names: ['car']

@@ -1,0 +1,10 @@
+{
+  "detection": {
+    "mAP50": 0.0,
+    "mAP50_95": 0.0,
+    "precision": NaN,
+    "recall": NaN,
+    "f1": NaN,
+    "per_class": {}
+  }
+}
